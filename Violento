@@ -1,0 +1,572 @@
+--[[
+  Script Hub | Violence District v3.2
+  Rayfield Gen 2 | menú del usuario intacto
+  + skillcheck real (Line/Goal + mobile path)
+  + parry PC clic derecho
+  + resolvePath que faltaba
+]]
+
+local SCRIPT_VERSION = "v3.2 | Fixed"
+local HUB_NAME = "Script Hub"
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local GuiService = game:GetService("GuiService")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LP = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+local PG = LP:WaitForChild("PlayerGui")
+
+pcall(function()
+    for _, g in ipairs(CoreGui:GetChildren()) do
+        if g.Name:find("Rayfield") or g.Name:find("olliE") or g.Name:find("VD_") or g.Name:find("ScriptHub") then g:Destroy() end
+    end
+end)
+
+local Config = {
+    SpeedEnabled = false, WalkSpeed = 22,
+    JumpEnabled = false, JumpPower = 50,
+    FlyEnabled = false, FlySpeed = 50,
+    InfiniteJump = false, Noclip = false, AntiAFK = true,
+    ESP_Killer = true, ESP_Survivor = true, ESP_Innocent = false,
+    ESP_Generator = true, ESP_Pallet = false, ESP_Hook = false, ESP_Gate = false, ESP_Window = false,
+    Fullbright = false, NoFog = false, NoShadows = false, FOVEnabled = false, FOV = 90,
+    AutoParry = false, ParryRange = 14, KillerWarn = true, KillerWarnDist = 45,
+    AutoSkillcheck = true, AutoVault = false, AutoPallet = false, AutoHeal = false,
+    AutoWiggle = false, AutoDodge = false, DodgeRange = 11, AutoOpenGate = false,
+}
+
+local KillerAnims = {
+    ["rbxassetid://110355011987939"] = true, ["rbxassetid://121216847022485"] = true,
+    ["rbxassetid://139369275981139"] = true, ["rbxassetid://117042998468241"] = true,
+    ["rbxassetid://133963973694098"] = true, ["rbxassetid://113255068724446"] = true,
+    ["rbxassetid://74968262036854"] = true, ["rbxassetid://118907603246885"] = true,
+    ["rbxassetid://78432063483146"] = true, ["rbxassetid://122812055447896"] = true,
+    ["rbxassetid://78935059863801"] = true, ["rbxassetid://105374834496520"] = true,
+    ["rbxassetid://129784271201071"] = true, ["rbxassetid://132817836308238"] = true,
+    ["rbxassetid://111920872708571"] = true, ["rbxassetid://138720291317243"] = true,
+    ["rbxassetid://115244153053858"] = true, ["rbxassetid://117070354890871"] = true,
+    ["rbxassetid://106871536134254"] = true,
+}
+
+local function getChar() return LP.Character or LP.CharacterAdded:Wait() end
+local function getHum() local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
+local function getHRP() local c = getChar() return c and c:FindFirstChild("HumanoidRootPart") end
+local function isKiller(plr)
+    if not plr or not plr.Team then return false end
+    local t = string.lower(plr.Team.Name)
+    return t:find("killer") or t:find("butcher") or t:find("hunter") or t == "killers"
+end
+local function isInnocent(plr)
+    if not plr or not plr.Team then return false end
+    local t = string.lower(plr.Team.Name)
+    return t:find("innocent") or t:find("neutral") or t:find("civilian")
+end
+local function dist(a, b) if not a or not b then return 9999 end return (a.Position - b.Position).Magnitude end
+
+local function inMatch()
+    for _, plr in ipairs(Players:GetPlayers()) do if isKiller(plr) then return true end end
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") and string.lower(obj.Name):find("generator") then return true end
+    end
+    return false
+end
+
+-- INPUT
+local TouchID = 8822
+local function pressSpace()
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+        task.wait(0.02)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+    end)
+end
+local function pressF()
+    pcall(function()
+        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.F, false, game)
+        task.wait(0.02)
+        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.F, false, game)
+    end)
+end
+local function pressRightClick()
+    pcall(function()
+        local vp = Camera and Camera.ViewportSize or Vector2.new(800, 600)
+        local x, y = vp.X / 2, vp.Y / 2
+        VirtualInputManager:SendMouseButtonEvent(x, y, 1, true, game, 1)
+        task.wait(0.03)
+        VirtualInputManager:SendMouseButtonEvent(x, y, 1, false, game, 1)
+    end)
+end
+local function tapGui(obj)
+    if not obj or not obj:IsA("GuiObject") then return false end
+    pcall(function()
+        local p, s = obj.AbsolutePosition, obj.AbsoluteSize
+        local inset = GuiService:GetGuiInset()
+        local cx, cy = p.X + s.X / 2 + inset.X, p.Y + s.Y / 2 + inset.Y
+        VirtualInputManager:SendTouchEvent(TouchID, 0, cx, cy)
+        task.wait(0.01)
+        VirtualInputManager:SendTouchEvent(TouchID, 2, cx, cy)
+        VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, true, game, 1)
+        task.wait(0.01)
+        VirtualInputManager:SendMouseButtonEvent(cx, cy, 0, false, game, 1)
+    end)
+    return true
+end
+local function resolvePath(path)
+    local cur = PG
+    for seg in string.gmatch(path, "[^%.]+") do
+        if not cur then return nil end
+        cur = cur:FindFirstChild(seg)
+    end
+    return cur
+end
+local function findActionButton(keywords)
+    for _, v in ipairs(PG:GetDescendants()) do
+        if (v:IsA("TextButton") or v:IsA("ImageButton")) and v.Visible then
+            local t = string.lower(v.Name .. (v.Text or "") .. (v:FindFirstChild("TextLabel") and v.TextLabel.Text or ""))
+            for _, k in ipairs(keywords) do if t:find(k) then return v end end
+        end
+    end
+    return nil
+end
+
+-- ESP
+local ESPFolder = Instance.new("Folder")
+ESPFolder.Name = "ScriptHub_ESP"
+ESPFolder.Parent = CoreGui
+local function clearESP() for _, c in ipairs(ESPFolder:GetChildren()) do c:Destroy() end end
+local function makeESP(model, color, labelText)
+    if not model or not model:IsA("Model") then return end
+    local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+    if not hrp then return end
+    local hl = Instance.new("Highlight")
+    hl.Name = "ESP_HL"
+    hl.Adornee = model
+    hl.FillColor = color
+    hl.OutlineColor = color
+    hl.FillTransparency = 0.55
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = ESPFolder
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "ESP_BB"
+    bb.Adornee = hrp
+    bb.Size = UDim2.new(0, 110, 0, 28)
+    bb.StudsOffset = Vector3.new(0, 2.6, 0)
+    bb.AlwaysOnTop = true
+    bb.Parent = ESPFolder
+    local tl = Instance.new("TextLabel")
+    tl.Size = UDim2.new(1, 0, 1, 0)
+    tl.BackgroundTransparency = 1
+    tl.Text = labelText or model.Name
+    tl.TextColor3 = color
+    tl.TextStrokeTransparency = 0.4
+    tl.TextScaled = true
+    tl.Font = Enum.Font.GothamBold
+    tl.Parent = bb
+end
+
+local lastESP = 0
+local function refreshESP()
+    if tick() - lastESP < 1.0 then return end
+    lastESP = tick()
+    clearESP()
+    if not inMatch() then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and plr.Character then
+            if isKiller(plr) and Config.ESP_Killer then
+                makeESP(plr.Character, Color3.fromRGB(255, 40, 40), plr.Name)
+            elseif isInnocent(plr) and Config.ESP_Innocent then
+                makeESP(plr.Character, Color3.fromRGB(255, 255, 0), plr.Name)
+            elseif not isKiller(plr) and not isInnocent(plr) and Config.ESP_Survivor then
+                makeESP(plr.Character, Color3.fromRGB(40, 255, 90), plr.Name)
+            end
+        end
+    end
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("Model") then
+            local n = string.lower(obj.Name)
+            if Config.ESP_Generator and n:find("generator") then makeESP(obj, Color3.fromRGB(255, 170, 40), "GEN")
+            elseif Config.ESP_Pallet and n:find("pallet") then makeESP(obj, Color3.fromRGB(180, 120, 255), "PALLET")
+            elseif Config.ESP_Hook and n:find("hook") then makeESP(obj, Color3.fromRGB(255, 80, 180), "HOOK")
+            elseif Config.ESP_Gate and (n:find("exit_gate") or n == "gate" or n:find("exitlever")) then makeESP(obj, Color3.fromRGB(255, 255, 255), "GATE")
+            elseif Config.ESP_Window and (n == "window" or n:find("vaultwindow") or n == "windowframe") then makeESP(obj, Color3.fromRGB(100, 200, 255), "WINDOW") end
+        end
+    end
+end
+
+-- PARRY
+local lastParry = 0
+local function tryParry()
+    if not Config.AutoParry or tick() - lastParry < 0.28 then return end
+    local hrp = getHRP()
+    if not hrp then return end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and isKiller(plr) and plr.Character then
+            local kHRP = plr.Character:FindFirstChild("HumanoidRootPart")
+            if kHRP and dist(hrp, kHRP) <= Config.ParryRange then
+                local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+                local animator = hum and hum:FindFirstChildOfClass("Animator")
+                local shouldParry = false
+                if animator then
+                    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                        local id = tostring(track.Animation and track.Animation.AnimationId or "")
+                        if KillerAnims[id] or id:find("attack") or id:find("lunge") or id:find("swing") or id:find("slash") then
+                            shouldParry = true
+                            break
+                        end
+                    end
+                end
+                if not shouldParry and dist(hrp, kHRP) <= 8 then shouldParry = true end
+                if shouldParry then
+                    local btn = findActionButton({"parry", "bloquear", "counter", "dagger", "daga"})
+                    if btn then tapGui(btn) end
+                    pressRightClick()
+                    pressF()
+                    pcall(function()
+                        for _, rem in ipairs(ReplicatedStorage:GetDescendants()) do
+                            if rem:IsA("RemoteEvent") then
+                                local rn = string.lower(rem.Name)
+                                if rn:find("parry") or rn:find("block") or rn:find("counter") or rn:find("dagger") then
+                                    rem:FireServer()
+                                end
+                            end
+                        end
+                    end)
+                    lastParry = tick()
+                    return
+                end
+            end
+        end
+    end
+end
+
+-- SKILLCHECK (fixed)
+local skillBusy, lastSC = false, 0
+local function trySkillcheck()
+    if not Config.AutoSkillcheck or skillBusy or tick() - lastSC < 0.08 then return end
+    local prompt = PG:FindFirstChild("SkillCheckPromptGui")
+    if not prompt then return end
+    local check = prompt:FindFirstChild("Check")
+    if not check or not check.Visible then return end
+    local line = check:FindFirstChild("Line")
+    local goal = check:FindFirstChild("Goal")
+    if line and goal then
+        local lr = line.Rotation % 360
+        local gr = goal.Rotation % 360
+        local ss = (gr + 102) % 360
+        local se = (gr + 116) % 360
+        local inZone = (ss > se and (lr >= ss or lr <= se)) or (lr >= ss and lr <= se)
+        if inZone then
+            skillBusy = true
+            lastSC = tick()
+            local mobBtn = resolvePath("Survivor-mob.Controls.action.check")
+            if mobBtn then tapGui(mobBtn) end
+            local btn = findActionButton({"reparar", "repair", "skill", "great", "perfect", "hit", "check"})
+            if btn then tapGui(btn) end
+            pressSpace()
+            pcall(function()
+                VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                task.wait(0.02)
+                VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+            end)
+            task.delay(0.05, function() skillBusy = false end)
+        end
+    else
+        if tick() - lastSC > 0.25 then
+            lastSC = tick()
+            local mobBtn = resolvePath("Survivor-mob.Controls.action.check")
+            if mobBtn then tapGui(mobBtn) end
+            pressSpace()
+        end
+    end
+end
+
+local lastVault, lastPallet, lastHeal, lastWiggle, lastDodge, lastGate = 0,0,0,0,0,0
+local function tryActions()
+    local hrp = getHRP()
+    if not hrp then return end
+    if Config.AutoVault and tick() - lastVault >= 0.6 then
+        local btn = findActionButton({"vault", "saltar", "window", "ventana"})
+        if btn then tapGui(btn) lastVault = tick() end
+    end
+    if Config.AutoPallet and tick() - lastPallet >= 0.5 then
+        for _, obj in ipairs(Workspace:GetDescendants()) do
+            if obj:IsA("Model") and string.lower(obj.Name):find("pallet") then
+                local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+                if part and dist(hrp, part) < 8 then
+                    local btn = findActionButton({"pallet", "drop", "bajar", "stun"})
+                    if btn then tapGui(btn) lastPallet = tick() break end
+                end
+            end
+        end
+    end
+    if Config.AutoHeal and tick() - lastHeal >= 1.2 then
+        local hum = getHum()
+        if hum and hum.Health < hum.MaxHealth * 0.85 then
+            local btn = findActionButton({"heal", "curar", "medkit", "bandage"})
+            if btn then tapGui(btn) lastHeal = tick() end
+        end
+    end
+    if Config.AutoWiggle and tick() - lastWiggle >= 0.25 then
+        local char = getChar()
+        if char and (char:FindFirstChild("IsCarried") or char:GetAttribute("IsCarried") or char:FindFirstChild("IsHooked") or char:GetAttribute("IsHooked")) then
+            pressSpace()
+            lastWiggle = tick()
+        end
+    end
+    if Config.AutoDodge and tick() - lastDodge >= 0.7 then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and isKiller(plr) and plr.Character then
+                local kHRP = plr.Character:FindFirstChild("HumanoidRootPart")
+                if kHRP and dist(hrp, kHRP) <= Config.DodgeRange then
+                    pcall(function()
+                        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.A, false, game)
+                        task.wait(0.08)
+                        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.A, false, game)
+                        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.D, false, game)
+                        task.wait(0.08)
+                        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.D, false, game)
+                    end)
+                    lastDodge = tick()
+                    return
+                end
+            end
+        end
+    end
+    if Config.AutoOpenGate and tick() - lastGate >= 1.5 then
+        local btn = findActionButton({"gate", "open", "exit", "abrir", "salida"})
+        if btn then tapGui(btn) lastGate = tick() end
+    end
+end
+
+local flyBV, flyBG
+local function applyMods()
+    local hum = getHum()
+    local char = getChar()
+    if hum then
+        if Config.SpeedEnabled then hum.WalkSpeed = Config.WalkSpeed elseif hum.WalkSpeed > 20 then hum.WalkSpeed = 16 end
+        if Config.JumpEnabled then hum.JumpPower = Config.JumpPower hum.UseJumpPower = true end
+    end
+    if char then
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") then p.CanCollide = not Config.Noclip end
+        end
+    end
+end
+
+RunService.RenderStepped:Connect(function()
+    if Config.FlyEnabled then
+        local hrp = getHRP()
+        if hrp and not hrp:FindFirstChild("FlyBV") then
+            flyBV = Instance.new("BodyVelocity")
+            flyBV.Name = "FlyBV"
+            flyBV.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+            flyBV.Parent = hrp
+            flyBG = Instance.new("BodyGyro")
+            flyBG.Name = "FlyBG"
+            flyBG.MaxTorque = Vector3.new(1e5, 1e5, 1e5)
+            flyBG.P = 1000
+            flyBG.Parent = hrp
+        end
+        if hrp and flyBV and flyBG then
+            local moveDir = Camera.CFrame.LookVector * (UserInputService:IsKeyDown(Enum.KeyCode.W) and 1 or UserInputService:IsKeyDown(Enum.KeyCode.S) and -1 or 0)
+            moveDir = moveDir + Camera.CFrame.RightVector * (UserInputService:IsKeyDown(Enum.KeyCode.D) and 1 or UserInputService:IsKeyDown(Enum.KeyCode.A) and -1 or 0)
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveDir = moveDir + Vector3.new(0, 1, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then moveDir = moveDir - Vector3.new(0, 1, 0) end
+            flyBV.Velocity = moveDir * Config.FlySpeed
+            flyBG.CFrame = Camera.CFrame
+        end
+    else
+        if flyBV then flyBV:Destroy() flyBV = nil end
+        if flyBG then flyBG:Destroy() flyBG = nil end
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if Config.InfiniteJump then
+        local hum = getHum()
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+if Config.AntiAFK then
+    local vu = game:GetService("VirtualUser")
+    LP.Idled:Connect(function() vu:CaptureController() vu:ClickButton2(Vector2.new()) end)
+end
+
+local function applyLighting()
+    if Config.Fullbright then
+        Lighting.Brightness = 3
+        Lighting.ClockTime = 14
+        Lighting.FogEnd = 100000
+        Lighting.GlobalShadows = false
+        Lighting.OutdoorAmbient = Color3.fromRGB(180, 180, 180)
+    end
+    if Config.NoFog then Lighting.FogEnd = 100000 Lighting.FogStart = 0 end
+    if Config.NoShadows then Lighting.GlobalShadows = false end
+    if Config.FOVEnabled and Camera then Camera.FieldOfView = Config.FOV end
+end
+
+local warnGui = Instance.new("ScreenGui")
+warnGui.Name = "ScriptHub_Warn"
+warnGui.ResetOnSpawn = false
+warnGui.Parent = CoreGui
+local warnLabel = Instance.new("TextLabel")
+warnLabel.Size = UDim2.new(0, 280, 0, 36)
+warnLabel.Position = UDim2.new(0.5, -140, 0.12, 0)
+warnLabel.BackgroundColor3 = Color3.fromRGB(40, 10, 10)
+warnLabel.BackgroundTransparency = 0.3
+warnLabel.TextColor3 = Color3.fromRGB(255, 80, 80)
+warnLabel.Font = Enum.Font.GothamBold
+warnLabel.TextSize = 18
+warnLabel.Text = ""
+warnLabel.Visible = false
+warnLabel.Parent = warnGui
+Instance.new("UICorner", warnLabel).CornerRadius = UDim.new(0, 8)
+
+local function updateWarn()
+    if not Config.KillerWarn or not inMatch() then warnLabel.Visible = false return end
+    local hrp = getHRP()
+    if not hrp then return end
+    local closest, closestDist = nil, 9999
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP and isKiller(plr) and plr.Character then
+            local kHRP = plr.Character:FindFirstChild("HumanoidRootPart")
+            if kHRP and dist(hrp, kHRP) < closestDist then
+                closestDist = dist(hrp, kHRP)
+                closest = plr
+            end
+        end
+    end
+    if closest and closestDist <= Config.KillerWarnDist then
+        warnLabel.Text = string.format("⚠ KILLER %s — %.0fm", closest.Name, closestDist)
+        warnLabel.Visible = true
+    else
+        warnLabel.Visible = false
+    end
+end
+
+RunService.Heartbeat:Connect(function()
+    pcall(tryParry)
+    pcall(trySkillcheck)
+    pcall(tryActions)
+    pcall(applyMods)
+    pcall(applyLighting)
+    pcall(updateWarn)
+    pcall(refreshESP)
+end)
+
+-- MENÚ GEN2 (el tuyo, intacto)
+local Rayfield = loadstring(game:HttpGet('https://sirius.menu/gen2'))()
+if not Rayfield then return warn("[Script Hub] Error al cargar Rayfield.") end
+
+local Window = Rayfield:CreateWindow({
+    name = HUB_NAME .. " | Violence District",
+    subtitle = SCRIPT_VERSION,
+    sidebarLayout = true,
+    theme = "cobalt",
+    configuration = { autoSave = false, fileName = "SH_VD_Config" }
+})
+
+local function addToggle(tab, name, configKey)
+    tab:CreateToggle({ name = name, value = Config[configKey], flag = configKey, callback = function(v) Config[configKey] = v end })
+end
+local function addSlider(tab, name, configKey, min, max)
+    tab:CreateSlider({ name = name, range = {min, max}, increment = 1, value = Config[configKey], flag = configKey, callback = function(v) Config[configKey] = v end })
+end
+
+local TabPlayer = Window:CreateTab({ name = "Jugador", icon = "user" })
+TabPlayer:CreateSection({ name = "Movimiento" })
+addToggle(TabPlayer, "Speed Hack", "SpeedEnabled")
+addSlider(TabPlayer, "Velocidad (WalkSpeed)", "WalkSpeed", 16, 100)
+addToggle(TabPlayer, "Salto Personalizado", "JumpEnabled")
+addSlider(TabPlayer, "Fuerza de Salto", "JumpPower", 50, 250)
+addToggle(TabPlayer, "Salto Infinito", "InfiniteJump")
+addToggle(TabPlayer, "Noclip (Atravesar Paredes)", "Noclip")
+TabPlayer:CreateSection({ name = "Vuelo" })
+addToggle(TabPlayer, "Volar (Fly)", "FlyEnabled")
+addSlider(TabPlayer, "Velocidad de Vuelo", "FlySpeed", 20, 200)
+TabPlayer:CreateSection({ name = "Extras" })
+addToggle(TabPlayer, "Anti AFK", "AntiAFK")
+
+local TabVisuals = Window:CreateTab({ name = "ESP / Visuales", icon = "eye" })
+TabVisuals:CreateSection({ name = "ESP de Jugadores" })
+addToggle(TabVisuals, "ESP Asesino (Rojo)", "ESP_Killer")
+addToggle(TabVisuals, "ESP Superviviente (Verde)", "ESP_Survivor")
+addToggle(TabVisuals, "ESP Inocente (Amarillo)", "ESP_Innocent")
+TabVisuals:CreateSection({ name = "ESP de Objetos" })
+addToggle(TabVisuals, "ESP Generador", "ESP_Generator")
+addToggle(TabVisuals, "ESP Pallet", "ESP_Pallet")
+addToggle(TabVisuals, "ESP Gancho (Hook)", "ESP_Hook")
+addToggle(TabVisuals, "ESP Ventana", "ESP_Window")
+addToggle(TabVisuals, "ESP Salida (Gate)", "ESP_Gate")
+TabVisuals:CreateSection({ name = "Gráficos y Entorno" })
+addToggle(TabVisuals, "Fullbright (Visión Nocturna)", "Fullbright")
+addToggle(TabVisuals, "Quitar Niebla (No Fog)", "NoFog")
+addToggle(TabVisuals, "Quitar Sombras", "NoShadows")
+addToggle(TabVisuals, "Cambiar FOV", "FOVEnabled")
+addSlider(TabVisuals, "Valor del FOV", "FOV", 70, 120)
+
+local TabCombat = Window:CreateTab({ name = "Combate", icon = "zap" })
+TabCombat:CreateSection({ name = "Habilidades Automáticas" })
+addToggle(TabCombat, "Auto Parry (Esquivar)", "AutoParry")
+TabCombat:CreateParagraph({ title = "Nota del Parry", content = "PC: Clic Derecho + F | Mobile: Touch automático.\n⚠ no sabemos si funciona bien" })
+addSlider(TabCombat, "Rango de Parry", "ParryRange", 6, 25)
+addToggle(TabCombat, "Alerta de Asesino en Pantalla", "KillerWarn")
+
+local TabSurvival = Window:CreateTab({ name = "Supervivencia", icon = "shield" })
+TabSurvival:CreateSection({ name = "Acciones Automáticas" })
+addToggle(TabSurvival, "Auto Skill Check", "AutoSkillcheck")
+TabSurvival:CreateParagraph({ title = "Skill Check", content = "Detecta SkillCheckPromptGui → Line/Goal en cualquier dispositivo." })
+addToggle(TabSurvival, "Auto Curarse (Heal)", "AutoHeal")
+addToggle(TabSurvival, "Auto Forcejear (Wiggle)", "AutoWiggle")
+TabSurvival:CreateSection({ name = "Huida y Evasión" })
+addToggle(TabSurvival, "Auto Saltar Ventana (Vault)", "AutoVault")
+addToggle(TabSurvival, "Auto Tirar Pallet", "AutoPallet")
+addToggle(TabSurvival, "Auto Esquivar (Dodge)", "AutoDodge")
+addSlider(TabSurvival, "Rango de Esquiva", "DodgeRange", 6, 20)
+addToggle(TabSurvival, "Auto Abrir Salida (Gate)", "AutoOpenGate")
+
+local TabUtility = Window:CreateTab({ name = "Utilidades", icon = "settings" })
+TabUtility:CreateSection({ name = "Servidor" })
+TabUtility:CreateButton({
+    name = "Rejoin (Reconectar al Servidor)",
+    callback = function() game:GetService("TeleportService"):Teleport(game.PlaceId, LP) end
+})
+TabUtility:CreateButton({
+    name = "Server Hop (Buscar otro servidor)",
+    callback = function()
+        local TS = game:GetService("TeleportService")
+        local HS = game:GetService("HttpService")
+        local url = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=Asc&limit=100"
+        local res = HS:JSONDecode(game:HttpGet(url))
+        for _, v in pairs(res.data) do
+            if v.playing < v.maxPlayers and v.id ~= game.JobId then
+                TS:TeleportToPlaceInstance(game.PlaceId, v.id, LP)
+                break
+            end
+        end
+    end
+})
+TabUtility:CreateSection({ name = "Personaje" })
+TabUtility:CreateButton({
+    name = "Reiniciar Personaje (Reset)",
+    callback = function() if LP.Character then LP.Character:BreakJoints() end end
+})
+TabUtility:CreateSection({ name = "Información" })
+TabUtility:CreateParagraph({
+    title = HUB_NAME .. " " .. SCRIPT_VERSION,
+    content = "Menú Gen2 del usuario + skillcheck/parry arreglados.\nresolvePath + zona Goal+102..116 + right-click parry."
+})
+
+Window:Notify({
+    title = HUB_NAME .. " " .. SCRIPT_VERSION,
+    content = "Skillcheck + Parry listos.",
+    duration = 5
+})
